@@ -1,7 +1,8 @@
+using PhoneBook.Models;
+using PhoneBook.Services;
 using System.Collections.ObjectModel;
 using System.Text.RegularExpressions;
 using System.Windows.Input;
-using PhoneBook.Models;
 
 namespace PhoneBook.ViewModels
 {
@@ -11,15 +12,16 @@ namespace PhoneBook.ViewModels
     /// Предоставляет View свойства для привязки (Binding) и команды (ICommand).
     /// НЕ содержит прямых ссылок на UI-элементы — это обеспечивает тестируемость.
     /// </summary>
+    
     public class MainViewModel : ObservableObject
     {
         // ── Коллекция контактов ────────────────────────────────────────────────────
         /// <summary>
         /// MVVM: ObservableCollection автоматически уведомляет DataGrid/ListView
         /// о добавлении и удалении элементов через интерфейс INotifyCollectionChanged.
-        /// Обычный List&lt;T&gt; такого не умеет.
         /// </summary>
         public ObservableCollection<Contact> Contacts { get; }
+        private readonly IDialogService _dialogService;
 
         // ── Свойства для полей ввода ───────────────────────────────────────────────
         private string _name = string.Empty;
@@ -84,19 +86,19 @@ namespace PhoneBook.ViewModels
         public ICommand DeleteCommand { get; }
 
         // ── Конструктор ────────────────────────────────────────────────────────────
-        public MainViewModel()
+        public MainViewModel(IDialogService dialogService)
         {
+            _dialogService = dialogService;
+
             Contacts = new ObservableCollection<Contact>();
 
-            // AddCommand — без параметра: CanExecute проверяет поля ввода
             AddCommand = new RelayCommand(
-                execute: AddContact,
-                canExecute: CanAddContact);
+                AddContact,
+                CanAddContact);
 
-            // DeleteCommand — с параметром: CanExecute проверяет SelectedContact
-            DeleteCommand = new RelayCommand<Contact>(
-                execute: _ => DeleteContact(),
-                canExecute: _ => CanDeleteContact());
+            DeleteCommand = new RelayCommand(
+                DeleteContact,
+                CanDeleteContact);
         }
 
         // ── Логика команд ──────────────────────────────────────────────────────────
@@ -107,22 +109,21 @@ namespace PhoneBook.ViewModels
         /// </summary>
         private void AddContact()
         {
-            try
+            if (Contacts.Any(c => c.Phone == Phone))
             {
-                // Создаём объект модели — Contact сам валидирует данные в конструкторе
-                var contact = new Contact(Name.Trim(), Phone.Trim());
-                Contacts.Add(contact); // ObservableCollection автоматически обновит DataGrid
+                _dialogService.ShowWarning(
+                    "Контакт с таким номером уже существует!");
 
-                // Очищаем поля ввода после успешного добавления
-                Name = string.Empty;
-                Phone = string.Empty;
-                ValidationMessage = string.Empty;
+                return;
             }
-            catch (ArgumentException ex)
-            {
-                // Если Contact выбросил исключение — показываем сообщение пользователю
-                ValidationMessage = ex.Message;
-            }
+
+            Contacts.Add(new Contact(Name, Phone));
+
+            _dialogService.ShowInfo(
+                "Контакт успешно добавлен!");
+
+            Name = string.Empty;
+            Phone = string.Empty;
         }
 
         /// <summary>
@@ -145,11 +146,16 @@ namespace PhoneBook.ViewModels
         /// </summary>
         private void DeleteContact()
         {
-            if (SelectedContact != null)
-            {
-                Contacts.Remove(SelectedContact);
-                SelectedContact = null; // Сбрасываем выбор после удаления
-            }
+            if (SelectedContact == null)
+                return;
+
+            bool confirmed = _dialogService.ShowConfirmation(
+                $"Удалить контакт {SelectedContact.Name}?");
+
+            if (!confirmed)
+                return;
+
+            Contacts.Remove(SelectedContact);
         }
 
         /// <summary>
