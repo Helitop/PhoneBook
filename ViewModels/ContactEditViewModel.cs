@@ -1,18 +1,17 @@
+using Microsoft.EntityFrameworkCore;
 using PhoneBook.Models;
 using PhoneBook.Services;
+using System;
 using System.Text.RegularExpressions;
 using System.Windows.Input;
 
 namespace PhoneBook.ViewModels
 {
-    // ViewModel для окна редактирования контакта
     public class ContactEditViewModel : ObservableObject
     {
-        private readonly PhoneBookDbChashchin2307e2Context _context;
+        private readonly IDbContextFactory<PhoneBookDbChashchin2307e2Context> _contextFactory;
         private readonly IDialogService _dialogService;
-
-        // Контакт, который редактируем (уже отслеживается контекстом)
-        private readonly Contact _contact;
+        private readonly int _contactId;
 
         private string _name = string.Empty;
         public string Name
@@ -28,7 +27,6 @@ namespace PhoneBook.ViewModels
             set => Set(ref _phone, value);
         }
 
-        // Флаг: сохранили изменения или отменили
         public bool IsSaved { get; private set; } = false;
 
         public ICommand SaveCommand { get; }
@@ -36,14 +34,14 @@ namespace PhoneBook.ViewModels
 
         public ContactEditViewModel(
             Contact contact,
-            PhoneBookDbChashchin2307e2Context context,
+            IDbContextFactory<PhoneBookDbChashchin2307e2Context> contextFactory,
             IDialogService dialogService)
         {
-            _contact = contact;
-            _context = context;
+            _contactId = contact.Id;
+            _contextFactory = contextFactory;
             _dialogService = dialogService;
 
-            // Заполняем поля текущими значениями контакта
+            // Заполняем поля текущими значениями контакта (для редактирования в UI)
             Name = contact.Name;
             Phone = contact.Phone;
 
@@ -60,18 +58,33 @@ namespace PhoneBook.ViewModels
             return phoneRegex.IsMatch(Phone.Trim());
         }
 
+        // Паттерн: НАЙТИ - ИЗМЕНИТЬ - СОХРАНИТЬ (Fetch - Modify - Save)
         private void Save()
         {
-            // Объект _contact уже отслеживается контекстом — просто меняем свойства
-            _contact.Name = Name;
-            _contact.Phone = Phone;
-
             try
             {
-                // EF Core обнаружит изменения и сгенерирует UPDATE
-                _context.SaveChanges();
-                IsSaved = true;
-                _dialogService.ShowInfo("Контакт успешно обновлён.");
+                using (var context = _contextFactory.CreateDbContext())
+                {
+                    // 1. Fetch (Найти): Загружаем сущность из БД в новом контексте
+                    var contactToUpdate = context.Contacts.Find(_contactId);
+
+                    if (contactToUpdate != null)
+                    {
+                        // 2. Modify (Изменить): Переносим новые данные из UI во вновь полученный объект
+                        contactToUpdate.Name = Name;
+                        contactToUpdate.Phone = Phone;
+
+                        // 3. Save (Сохранить): Вызываем SaveChanges. EF Core обновит только изменившиеся поля.
+                        context.SaveChanges();
+
+                        IsSaved = true;
+                        _dialogService.ShowInfo("Контакт успешно обновлен.");
+                    }
+                    else
+                    {
+                        _dialogService.ShowError("Не удалось найти контакт в базе данных для обновления.");
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -81,8 +94,8 @@ namespace PhoneBook.ViewModels
 
         private void Cancel()
         {
-            // Откатываем несохранённые изменения в контексте
-            _context.Entry(_contact).Reload();
+            // Поскольку мы работаем с отсоединенной сущностью и свойствами ViewModel,
+            // при отмене нам не нужно делать Reload из базы. Просто закрываем окно без сохранения.
             IsSaved = false;
         }
     }

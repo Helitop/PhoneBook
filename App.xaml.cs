@@ -15,8 +15,8 @@ namespace PhoneBook
 
             var services = new ServiceCollection();
 
-            // 1. Сначала регистрируем БД
-            services.AddDbContext<PhoneBookDbChashchin2307e2Context>(options =>
+            // 1. Регистрируем фабрику DbContext вместо самого контекста
+            services.AddDbContextFactory<PhoneBookDbChashchin2307e2Context>(options =>
                 options.UseSqlServer("Data Source=DBSRV\\ZH2025;Initial Catalog=PhoneBookDB_Chashchin_2307e2;Integrated Security=True;TrustServerCertificate=True"));
 
             // 2. Регистрируем сервисы и ViewModel
@@ -31,7 +31,7 @@ namespace PhoneBook
                 return window;
             });
 
-            // 4. Только теперь собираем провайдер
+            // 4. Собираем провайдер
             var provider = services.BuildServiceProvider();
 
             // 5. Запуск

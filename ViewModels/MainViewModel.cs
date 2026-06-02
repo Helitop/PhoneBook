@@ -1,6 +1,8 @@
+using Microsoft.EntityFrameworkCore;
 using PhoneBook.Models;
 using PhoneBook.Services;
 using PhoneBook.Views;
+using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -11,7 +13,7 @@ namespace PhoneBook.ViewModels
     public class MainViewModel : ObservableObject
     {
         private readonly IDialogService _dialogService;
-        private readonly PhoneBookDbChashchin2307e2Context _context;
+        private readonly IDbContextFactory<PhoneBookDbChashchin2307e2Context> _contextFactory;
 
         public ObservableCollection<Contact> Contacts { get; }
 
@@ -40,20 +42,42 @@ namespace PhoneBook.ViewModels
         public ICommand DeleteCommand { get; }
         public ICommand EditCommand { get; }
 
-        public MainViewModel(IDialogService dialogService, PhoneBookDbChashchin2307e2Context context)
+        public MainViewModel(IDialogService dialogService, IDbContextFactory<PhoneBookDbChashchin2307e2Context> contextFactory)
         {
             _dialogService = dialogService;
-            _context = context;
+            _contextFactory = contextFactory;
+            Contacts = new ObservableCollection<Contact>();
 
-            // Загружаем контакты из БД при запуске (операция Read)
-            Contacts = new ObservableCollection<Contact>(_context.Contacts.ToList());
+            // Загружаем контакты из БД при запуске (Операция Read)
+            LoadContacts();
 
             AddCommand = new RelayCommand(AddContact, CanAddContact);
             DeleteCommand = new RelayCommand(DeleteContact, CanDeleteContact);
             EditCommand = new RelayCommand(EditContact, CanEditContact);
         }
 
-        // Операция Create
+        // Операция Read с использованием локального контекста
+        private void LoadContacts()
+        {
+            try
+            {
+                using (var context = _contextFactory.CreateDbContext())
+                {
+                    var list = context.Contacts.ToList();
+                    Contacts.Clear();
+                    foreach (var contact in list)
+                    {
+                        Contacts.Add(contact);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _dialogService.ShowError($"Ошибка при загрузке контактов: {ex.Message}");
+            }
+        }
+
+        // Операция Create с использованием локального контекста
         private void AddContact()
         {
             if (Contacts.Any(c => c.Phone == Phone))
@@ -66,11 +90,13 @@ namespace PhoneBook.ViewModels
 
             try
             {
-                // Помечаем объект как Added и сохраняем (генерируется INSERT)
-                _context.Contacts.Add(newContact);
-                _context.SaveChanges();
+                using (var context = _contextFactory.CreateDbContext())
+                {
+                    context.Contacts.Add(newContact);
+                    context.SaveChanges();
+                }
 
-                // Обновляем коллекцию UI
+                // Добавляем в UI-коллекцию (Id уже заполнен базой данных)
                 Contacts.Add(newContact);
                 _dialogService.ShowInfo("Контакт успешно добавлен!");
 
@@ -79,8 +105,6 @@ namespace PhoneBook.ViewModels
             }
             catch (Exception ex)
             {
-                // Если ошибка — откатываем добавление из контекста
-                _context.Contacts.Remove(newContact);
                 _dialogService.ShowError($"Ошибка при добавлении: {ex.Message}");
             }
         }
@@ -94,13 +118,13 @@ namespace PhoneBook.ViewModels
             return phoneRegex.IsMatch(Phone.Trim());
         }
 
-        // Операция Update — открываем окно редактирования
+        // Вызов операции редактирования (Update)
         private void EditContact()
         {
             if (SelectedContact == null) return;
 
-            // Передаём контакт и контекст в ViewModel окна редактирования
-            var editVm = new ContactEditViewModel(SelectedContact, _context, _dialogService);
+            // Передаем копию/отсоединенный контакт и фабрику в окно редактирования
+            var editVm = new ContactEditViewModel(SelectedContact, _contextFactory, _dialogService);
             var editWindow = new ContactEditWindow
             {
                 DataContext = editVm,
@@ -109,10 +133,13 @@ namespace PhoneBook.ViewModels
 
             editWindow.ShowDialog();
 
-            // Если сохранили — DataGrid обновится сам, т.к. Contact это тот же объект
-            // Но чтобы DataGrid перерисовал строку, обновим коллекцию
+            // Если изменения были сохранены в БД, обновляем UI-элемент
             if (editVm.IsSaved)
             {
+                SelectedContact.Name = editVm.Name;
+                SelectedContact.Phone = editVm.Phone;
+
+                // Обновляем коллекцию, чтобы DataGrid перерисовал строку
                 int index = Contacts.IndexOf(SelectedContact);
                 if (index >= 0)
                 {
@@ -124,7 +151,7 @@ namespace PhoneBook.ViewModels
 
         private bool CanEditContact() => SelectedContact != null;
 
-        // Операция Delete
+        // Операция Delete с использованием локального контекста
         private void DeleteContact()
         {
             if (SelectedContact == null) return;
@@ -137,17 +164,22 @@ namespace PhoneBook.ViewModels
 
             try
             {
-                // Помечаем объект как Deleted и сохраняем (генерируется DELETE)
-                _context.Contacts.Remove(contactToDelete);
-                _context.SaveChanges();
+                using (var context = _contextFactory.CreateDbContext())
+                {
+                    // Находим контакт по ID в локальном контексте и удаляем его
+                    var dbContact = context.Contacts.Find(contactToDelete.Id);
+                    if (dbContact != null)
+                    {
+                        context.Contacts.Remove(dbContact);
+                        context.SaveChanges();
+                    }
+                }
 
-                // Обновляем коллекцию UI
                 Contacts.Remove(contactToDelete);
+                _dialogService.ShowInfo("Контакт успешно удален.");
             }
             catch (Exception ex)
             {
-                // Откатываем пометку на удаление
-                _context.Entry(contactToDelete).State = Microsoft.EntityFrameworkCore.EntityState.Unchanged;
                 _dialogService.ShowError($"Ошибка при удалении: {ex.Message}");
             }
         }
